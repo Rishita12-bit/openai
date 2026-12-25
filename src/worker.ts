@@ -45,7 +45,12 @@ export class DispatchWorker {
     if (this.started) return;
     this.started = true;
     this.recover();
-    this.timer = setInterval(() => this.tick(), this.config.workerTickMs);
+    // Serverless functions freeze between requests. A fast poll timer there
+    // only blocks the event loop with remote database calls, so every request
+    // wakes the worker with notify() instead.
+    if (!process.env.VERCEL) {
+      this.timer = setInterval(() => this.tick(), this.config.workerTickMs);
+    }
     this.tick();
   }
 

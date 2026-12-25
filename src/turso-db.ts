@@ -18,7 +18,8 @@ void traceTursoClient;
  * shared memory for the result. This keeps all existing SQL code unchanged.
  */
 const WORKER_SOURCE = `
-import { parentPort, workerData } from 'node:worker_threads';
+// Use process.getBuiltinModule so this code runs as either CommonJS or ESM.
+const { parentPort, workerData } = process.getBuiltinModule('node:worker_threads');
 const signal = new Int32Array(workerData.signal);
 
 let loading = null;
@@ -140,6 +141,7 @@ class TursoDatabase {
   private readonly replyPort: MessagePort;
   private readonly signal: Int32Array;
   private closed = false;
+  private workerError: Error | null = null;
 
   constructor(url: string, authToken: string) {
     this.signal = new Int32Array(new SharedArrayBuffer(4));
@@ -157,14 +159,33 @@ class TursoDatabase {
     });
     this.worker.unref();
     this.replyPort.unref();
+    const fail = (err: Error) => {
+      if (!this.workerError) this.workerError = err;
+      if (!this.closed) {
+        Atomics.store(this.signal, 0, -1);
+        Atomics.notify(this.signal, 0);
+      }
+    };
+    this.worker.on('error', (err: Error) => {
+      fail(err instanceof Error ? err : new Error(String(err)));
+    });
+    this.worker.on('exit', (code: number) => {
+      if (!this.closed) {
+        fail(new Error('The shared database worker exited with code ' + code + '.'));
+      }
+    });
   }
 
   private call(op: string, payload: Record<string, unknown> = {}): unknown {
     if (this.closed) throw new Error('The database connection is closed.');
+    if (this.workerError) throw this.workerError;
     Atomics.store(this.signal, 0, 0);
     this.worker.postMessage({ op, ...payload });
-    const status = Atomics.wait(this.signal, 0, 0, 30000);
+    const status = Atomics.wait(this.signal, 0, 0, 20000);
     if (status === 'timed-out') throw new Error('The shared database request timed out.');
+    if (this.signal[0] === -1) {
+      throw this.workerError ?? new Error('The shared database worker stopped.');
+    }
     const incoming = receiveMessageOnPort(this.replyPort);
     if (!incoming) throw new Error('The shared database worker returned no response.');
     const reply = incoming.message as WorkerReply;
@@ -220,13 +241,12 @@ class TursoDatabase {
 
   close(): void {
     if (this.closed) return;
-    try {
-      this.call('close');
-    } catch {
-      // The worker may already be gone.
-    }
     this.closed = true;
-    this.replyPort.close();
+    try {
+      this.replyPort.close();
+    } catch {
+      // The port may already be closed.
+    }
     void this.worker.terminate();
   }
 }

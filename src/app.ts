@@ -240,11 +240,22 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   if (!process.env.DATABASE_PATH) {
     process.env.DATABASE_PATH = '/tmp/tomato.db';
   }
-  if (!vercelApp) {
-    vercelApp = buildApp({ startWorker: true });
+  try {
+    if (!vercelApp) {
+      vercelApp = buildApp({ startWorker: true }).catch((err) => {
+        vercelApp = null;
+        throw err;
+      });
+    }
+    const { app, ctx } = await vercelApp;
+    await app.ready();
+    ctx.worker.notify();
+    app.server.emit('request', req, res);
+  } catch {
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ error: { code: 'STARTUP_FAILED', message: 'The service could not start.' } }));
+    }
   }
-  const { app, ctx } = await vercelApp;
-  await app.ready();
-  ctx.worker.notify();
-  app.server.emit('request', req, res);
 }

@@ -142,15 +142,12 @@ export function openDatabase(dbPath: string): Db {
 }
 
 function dropLegacyRiderGeo(db: Db): void {
-  try {
-    const geo = db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rider_geo'")
-      .get() as { sql?: string } | undefined;
-    if (geo?.sql && /using\s+rtree/i.test(geo.sql)) {
-      db.exec('DROP TABLE rider_geo;');
-    }
-  } catch {
-    // A new database has no rider_geo table yet.
+  // A new database has no rider_geo table, so this returns undefined.
+  const geo = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rider_geo'")
+    .get() as { sql?: string } | undefined;
+  if (geo?.sql && /using\s+rtree/i.test(geo.sql)) {
+    db.exec('DROP TABLE rider_geo;');
   }
 }
 
