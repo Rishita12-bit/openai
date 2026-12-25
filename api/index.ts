@@ -1,14 +1,23 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { buildApp } from '../src/app.js';
 
-let appPromise: ReturnType<typeof buildApp> | null = null;
+// Vercel functions have a read-only project folder. Use the writable /tmp
+// folder when DATABASE_PATH is not set. The data is temporary on serverless.
+if (!process.env.DATABASE_PATH) {
+  process.env.DATABASE_PATH = '/tmp/tomato.db';
+}
+
+let built: ReturnType<typeof buildApp> | null = null;
 
 async function getApp() {
-  if (!appPromise) {
-    appPromise = buildApp({ startWorker: false });
+  if (!built) {
+    // Keep the dispatch worker enabled. On serverless it ticks only while the
+    // function instance is warm, and every request wakes it with notify().
+    built = buildApp({ startWorker: true });
   }
-  const { app } = await appPromise;
+  const { app, ctx } = await built;
   await app.ready();
+  ctx.worker.notify();
   return app;
 }
 

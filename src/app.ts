@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
@@ -227,4 +228,23 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   });
 
   return { app, ctx };
+}
+
+// Vercel detects this file as a Fastify entry for a new project. Keep a default
+// handler so that entry works when the serverless runtime calls it.
+let vercelApp: Promise<BuiltApp> | null = null;
+
+export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  // Vercel functions have a read-only project folder. Use the writable /tmp
+  // folder when DATABASE_PATH is not set. The data is temporary on serverless.
+  if (!process.env.DATABASE_PATH) {
+    process.env.DATABASE_PATH = '/tmp/tomato.db';
+  }
+  if (!vercelApp) {
+    vercelApp = buildApp({ startWorker: true });
+  }
+  const { app, ctx } = await vercelApp;
+  await app.ready();
+  ctx.worker.notify();
+  app.server.emit('request', req, res);
 }

@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppConfig } from './config.js';
+import { createTursoDatabase } from './turso-db.js';
 
 export type Db = Database.Database;
 
@@ -26,13 +27,19 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 CREATE INDEX IF NOT EXISTS idx_users_rider_online ON users(role, is_online, last_seen_at);
 
--- SQLite R*Tree spatial index for the latest rider positions.
--- The R*Tree row id is the users table rowid of the rider.
-CREATE VIRTUAL TABLE IF NOT EXISTS rider_geo USING rtree(
-  rid,
-  min_lat, max_lat,
-  min_lng, max_lng
+-- Bounding box for each rider's latest position. The Turso build does not
+-- support R*Tree virtual tables, so this is a regular table. The id is the
+-- users table rowid of the rider.
+CREATE TABLE IF NOT EXISTS rider_geo (
+  rid INTEGER PRIMARY KEY,
+  min_lat REAL NOT NULL,
+  max_lat REAL NOT NULL,
+  min_lng REAL NOT NULL,
+  max_lng REAL NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_rider_geo_lat ON rider_geo(min_lat, max_lat);
+CREATE INDEX IF NOT EXISTS idx_rider_geo_lng ON rider_geo(min_lng, max_lng);
 
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,
@@ -129,10 +136,32 @@ export function openDatabase(dbPath: string): Db {
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
   }
+  dropLegacyRiderGeo(db);
   db.exec(SCHEMA);
   return db;
 }
 
+function dropLegacyRiderGeo(db: Db): void {
+  try {
+    const geo = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rider_geo'")
+      .get() as { sql?: string } | undefined;
+    if (geo?.sql && /using\s+rtree/i.test(geo.sql)) {
+      db.exec('DROP TABLE rider_geo;');
+    }
+  } catch {
+    // A new database has no rider_geo table yet.
+  }
+}
+
 export function openAppDatabase(config: AppConfig): Db {
+  const tursoUrl = process.env.TURSO_DATABASE_URL;
+  const tursoToken = process.env.TURSO_AUTH_TOKEN;
+  if (tursoUrl && tursoToken) {
+    const db = createTursoDatabase(tursoUrl, tursoToken);
+    dropLegacyRiderGeo(db);
+    db.exec(SCHEMA);
+    return db;
+  }
   return openDatabase(config.dbPath);
 }
