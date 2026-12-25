@@ -19,6 +19,7 @@ import { registerPaymentRoutes } from './routes/payments.js';
 import { registerSupportRoutes } from './routes/support.js';
 import { registerOpsRoutes } from './routes/ops.js';
 import { HealthResponse } from './schemas.js';
+import { landingHtml } from './landing.js';
 
 export interface BuildAppOptions {
   config?: AppConfig;
@@ -176,17 +177,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     async (_req, reply) => reply.type('application/json').send(app.swagger()),
   );
 
-  app.get(
-    '/',
-    { schema: { hide: true } },
-    async (_req, reply) =>
-      reply.send({
-        service: 'tomato-dispatch',
-        docs: '/docs',
-        openapi: '/openapi.json',
-        health: '/health',
-      }),
-  );
+  app.get('/', { schema: { hide: true } }, async (req, reply) => {
+    const accept = String(req.headers.accept || '');
+    if (accept.includes('text/html')) {
+      return reply.type('text/html; charset=utf-8').send(landingHtml());
+    }
+    return reply.send({
+      service: 'tomato-dispatch',
+      docs: '/docs',
+      openapi: '/openapi.json',
+      health: '/health',
+    });
+  });
 
   app.get(
     '/health',
